@@ -8,8 +8,18 @@ let albums = [];
 let filter = { type: 'all', year: 'all', album: 'all', favorite: false };
 let viewEl = null;
 
+// 用实际高度分配网格行。图片解码、旋转和文字换行后重新测量，保留 DOM 时间顺序。
+const rowUnit = 10;
+const entrySizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+  for (const entry of entries) {
+    const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight;
+    entry.target.style.setProperty('--rows', Math.max(1, Math.ceil(height / rowUnit)));
+  }
+});
+
 let revision = 0;
 export function destroy() {
+  entrySizes?.disconnect();
   revision++;
   viewEl = null;
   const rail = document.getElementById('sideAlbums');
@@ -18,6 +28,7 @@ export function destroy() {
 }
 
 export async function render(container, params) {
+  entrySizes?.disconnect();
   const request = ++revision;
   viewEl = container;
   container.innerHTML = '';
@@ -149,6 +160,7 @@ function build() {
 function buildList() {
   const listEl = document.getElementById('timelineList');
   if (!listEl) return;
+  entrySizes?.disconnect();
   listEl.innerHTML = '';
 
   const items = [];
@@ -182,12 +194,20 @@ function buildList() {
   for (const g of groupTimelineByMonth(shown)) {
     const group = el('section', { class: 'journal-month' },
       el('h2', null, g.month ? g.month + ' 月' : g.label, el('small', { text: g.year || '' })));
+    const grid = el('div', { class: 'journal-grid' });
+    if (entrySizes) {
+      grid.classList.add('measured');
+      grid.style.setProperty('--row-unit', rowUnit + 'px');
+    }
+    group.append(grid);
     for (const item of g.items) {
       const d = new Date(item.date);
       const date = Number.isNaN(d.getTime()) ? el('span') : el('time', { datetime: d.toISOString() },
         el('b', { text: String(d.getDate()).padStart(2, '0') }), '周' + '日一二三四五六'[d.getDay()]);
-      group.append(el('div', { class: 'journal-entry' }, date,
-        item.kind === 'media' ? mediaCard(item.m, albumNames) : eventCard(item.e)));
+      const entry = el('div', { class: 'journal-entry' }, date,
+        item.kind === 'media' ? mediaCard(item.m, albumNames) : eventCard(item.e));
+      grid.append(entry);
+      entrySizes?.observe(entry);
     }
     listEl.append(group);
   }
