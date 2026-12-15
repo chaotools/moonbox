@@ -31,3 +31,21 @@ test('同月条目保持时间倒序，无效时间排到最后', async () => {
   assert.deepEqual(groups[0].items.map((item) => item.id), ['late', 'early']);
   assert.equal(groups[1].label, '时间未知');
 });
+
+test('相册按配置排序，计数区分文字、已分组和未分组媒体', async () => {
+  const { albumGroups } = await orderPromise;
+  const albums = [{ id: 'b', name: '空相册' }, { id: 'a', name: '旅行' }];
+  const memories = [{ albumId: 'a', id: 'first' }, { albumId: 'a' }, { albumId: null }];
+  const groups = albumGroups(albums, memories, 2);
+  assert.deepEqual([...groups.keys()], ['all', 'b', 'a', 'none']);
+  assert.deepEqual([...groups.values()].map(group => group.count), [5, 0, 2, 1]);
+  assert.equal(groups.get('a').cover.id, 'first');
+  assert.equal(groups.get('b').cover, undefined);
+});
+
+test('空档案也提供全部和未分组两个选项', async () => {
+  const { albumGroups } = await orderPromise;
+  const groups = albumGroups([], [], 0);
+  assert.deepEqual([...groups.keys()], ['all', 'none']);
+  assert.equal(groups.get('all').count, 0);
+});

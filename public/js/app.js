@@ -3,6 +3,7 @@ import { el, get, post, toast, store, openModal, field, input, select, initLight
 import { lunarDateText, nextOccurrence, daysUntil } from './lunar.js';
 import { shouldStartWebLogin, authScopeFromStatus } from './auth-state.mjs';
 import { initializeChatHistoryStorage } from './chat-history.mjs';
+import { singleFlight } from './single-flight.mjs';
 import * as today from './views/today.js';
 import * as timeline from './views/timeline.js';
 import * as profile from './views/profile.js';
@@ -78,6 +79,10 @@ async function boot() {
   if (store.data.ai) $('navAsk').hidden = !store.data.ai.configured;
   $('heroLunar').textContent = lunarDateText(new Date());
 
+  $('mobileDays').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+  });
   initNavMenus();
   initRouter();
   initGlobalSearch();
@@ -97,8 +102,11 @@ function applyConfig(config) {
   $('heroTitle').textContent = title;
   document.title = title;
   $('heroNames').textContent = config.names || '';
-  if ($('sideTitle')) $('sideTitle').textContent = title;
-  if ($('sideNames')) $('sideNames').textContent = config.names || '把重要的日子，放在这里';
+  $('sideTitle').textContent = config.names || title;
+  $('relationshipDays').hidden = !config.anniversary;
+  if (!config.anniversary) $('mobileDays').textContent = '关系概览';
+  $('setDate').hidden = Boolean(config.anniversary);
+  $('sinceDate').textContent = config.anniversary ? '自 ' + config.anniversary : '';
   const profileNav = document.querySelector('[data-route="profile"]');
   if (profileNav) profileNav.textContent = nextSubjectLabel + '档案';
   $('daysBox').hidden = !config.anniversary;
@@ -125,7 +133,8 @@ function renderDays() {
   $('daysNum').textContent = days;
   $('daysTime').textContent = `${pad(h)} 时 ${pad(m)} 分 ${pad(s)} 秒`;
   if ($('sideDays')) $('sideDays').textContent = days;
-  if ($('sideTime')) $('sideTime').textContent = `${pad(h)} 时 ${pad(m)} 分 ${pad(s)} 秒`;
+  const summary = '在一起 ' + days + ' 天';
+  if ($('mobileDays').textContent !== summary) $('mobileDays').textContent = summary;
 }
 
 function renderChips() {
@@ -170,7 +179,7 @@ async function renderBanners() {
           el('span', { class: 'side-reminder-icon', text: icons[it.type] || '♡' }),
           el('div', null, el('b', { text: it.title }), el('small', { text: when }))));
       });
-      if (!items.length) side.append(el('p', { class: 'side-empty', text: '最近没有新的提醒' }));
+      side.parentElement.hidden = !items.length;
     }
 
     // 记录活跃提醒（最近记录 / 连续天数）
@@ -263,8 +272,11 @@ function initTheme() {
   const meta = document.querySelector('meta[name="theme-color"]');
   const apply = (theme) => {
     document.documentElement.dataset.theme = theme;
-    $('themeBtn').textContent = theme === 'dark' ? '☀️' : '🌙';
-    if (meta) meta.content = theme === 'dark' ? '#171113' : '#e87b8e';
+    $('themeBtn').setAttribute('aria-pressed', String(theme === 'dark'));
+    $('themeBtn').querySelector('path').setAttribute('d', theme === 'dark'
+      ? 'M12 7a5 5 0 1 0 .01 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M19 5l-1.5 1.5M5 19l1.5-1.5M19 19l-1.5-1.5'
+      : 'M21 14A9.5 9.5 0 1 1 10 3a8 8 0 0 0 11 11Z');
+    if (meta) meta.content = theme === 'dark' ? '#171113' : '#ac4056';
   };
   apply(document.documentElement.dataset.theme || 'light');
   $('themeBtn').addEventListener('click', () => {
@@ -384,6 +396,7 @@ function initNavMenus() {
     if (!btn || !menu) return;
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (!$('searchPanel').hidden) $('searchToggle').click();
       const next = menu.hidden;
       closeNavMenus();
       if (next) setOpen(group, true);
@@ -405,15 +418,15 @@ function initNavMenus() {
 }
 
 function router() {
-  const raw = location.hash.replace('#/', '') || 'today';
+  const raw = location.hash.replace('#/', '') || 'timeline';
   const [routeName, query] = raw.split('?');
   const params = {};
   if (query) for (const [k, v] of new URLSearchParams(query)) params[k] = v;
-  const view = VIEWS[routeName] || today;
+  const view = VIEWS[routeName] || timeline;
   if (activeView && activeView !== view && typeof activeView.destroy === 'function') activeView.destroy();
   activeView = view;
   $('hero').hidden = view !== timeline;
-  const activeRoute = VIEWS[routeName] ? routeName : 'today';
+  const activeRoute = VIEWS[routeName] ? routeName : 'timeline';
   const activeLink = document.querySelector(`#nav a[data-route="${activeRoute}"]`);
   const activeGroup = activeLink ? activeLink.closest('.nav-group') : null;
   document.querySelectorAll('#nav .nav-group').forEach((group) => {
@@ -426,6 +439,7 @@ function router() {
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
+  $('mobileDays').setAttribute('aria-expanded', 'false');
   window.scrollTo(0, 0);
   view.render($('view'), params);
 }
@@ -443,6 +457,15 @@ function initGlobalSearch() {
     input.setAttribute('aria-expanded', String(open));
   };
   setDropdownOpen(false);
+  const toggle = $('searchToggle');
+  const panel = $('searchPanel');
+  function showSearch(open) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) input.focus();
+    else setDropdownOpen(false);
+  }
+  toggle.addEventListener('click', () => showSearch(panel.hidden));
 
   const MODULE_ROUTE = {
     memories: 'timeline', profile: 'profile', preferences: 'preferences',
@@ -450,7 +473,7 @@ function initGlobalSearch() {
     albums: 'timeline', config: 'timeline'
   };
   const jump = (module, id) => {
-    setDropdownOpen(false);
+    showSearch(false);
     const route = MODULE_ROUTE[module] || 'timeline';
     if (module === 'config') { openSettings(); return; }
     if (module === 'memories') {
@@ -495,16 +518,15 @@ function initGlobalSearch() {
     clearTimeout(timer);
     timer = setTimeout(doSearch, 250);
   });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setDropdownOpen(false); input.blur(); } });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showSearch(false); toggle.focus(); } });
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.global-search')) setDropdownOpen(false);
+    if (!e.target.closest('.global-search, #searchToggle')) showSearch(false);
   });
 }
 
 /* ---------- 随手记 ---------- */
 function initQuickNote() {
-  const sideQuick = $('sideQuickNote');
-  if (sideQuick) sideQuick.addEventListener('click', () => $('quickNoteBtn').click());
+  $('setDate').addEventListener('click', () => $('settingsBtn').click());
   $('quickNoteBtn').addEventListener('click', () => {
     const kind = select([
       ['event', '大事记 · 刚发生的事'],
@@ -516,7 +538,7 @@ function initQuickNote() {
     const text = input({ id: 'qnText', type: 'text', placeholder: '一句话就好，比如：说想去一次海边露营' });
     const hint = el('div', { class: 'field-hint', text: '捕捉越快，记得越多。以后可以再去对应模块补充细节。' });
 
-    const save = async (m) => {
+    const save = singleFlight(async (m) => {
       const v = text.value.trim();
       if (!v) { toast('先写一句话呀', 'err'); return; }
       try {
@@ -530,17 +552,17 @@ function initQuickNote() {
         m.close();
         router(); // 当前视图刷新
       } catch (e) { toast(e.message, 'err'); }
-    };
+    });
 
     const m = openModal({
-      title: '随手记 ✎',
+      title: '记一笔',
       content: el('div', null, field('记到哪本册子', kind), field('一句话', text), hint),
       buttons: [
         { el: el('button', { class: 'ghost-btn', text: '取消', onclick: () => m.close() }) },
         { el: el('button', { class: 'primary-btn', text: '记下', onclick: () => save(m) }) }
       ]
     });
-    text.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(m); });
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) save(m); });
     setTimeout(() => text.focus(), 60);
   });
 }

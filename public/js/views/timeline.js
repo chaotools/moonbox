@@ -1,7 +1,6 @@
 // 时间轴视图：照片 + 视频 + 文字大事记 按月混排
 import { el, get, post, patch, del, toast, openModal, openLightbox, field, input, select, fmtDate, fmtDuration, toLocalInput, emptyState, mediaPreview } from '../core.js';
-import { singleFlight } from '../single-flight.mjs';
-import { sortTimelineItems, groupTimelineByMonth } from '../timeline-order.mjs';
+import { albumGroups, sortTimelineItems, groupTimelineByMonth } from '../timeline-order.mjs';
 
 let memories = [];
 let events = [];
@@ -9,15 +8,30 @@ let albums = [];
 let filter = { type: 'all', year: 'all', album: 'all', favorite: false };
 let viewEl = null;
 
+let revision = 0;
+export function destroy() {
+  revision++;
+  viewEl = null;
+  const rail = document.getElementById('sideAlbums');
+  rail.hidden = true;
+  rail.replaceChildren();
+}
+
 export async function render(container, params) {
+  const request = ++revision;
   viewEl = container;
   container.innerHTML = '';
   try {
-    [memories, events, albums] = await Promise.all([get('/api/memories'), get('/api/events'), get('/api/albums')]);
-  } catch (e) { container.append(emptyState('🔒', '请先登录')); return; }
+    const data = await Promise.all([get('/api/memories'), get('/api/events'), get('/api/albums')]);
+    if (request !== revision) return;
+    [memories, events, albums] = data;
+  } catch (e) {
+    if (request === revision) container.append(emptyState('🔒', '请先登录'));
+    return;
+  }
   // 从全局搜索/相册链接跳转过来时，直接选中对应相册
   if (params && params.album && albums.some((a) => a.id === params.album)) {
-    filter.album = params.album;
+    filter = { album: params.album, type: 'all', favorite: false, year: 'all' };
   }
   build();
 }
@@ -25,84 +39,97 @@ export async function render(container, params) {
 // 当前已在时间轴页时，全局搜索点相册结果改由事件驱动切换筛选
 window.addEventListener('vault:focus-album', (e) => {
   if (!viewEl) return;
-  if (albums.some((a) => a.id === e.detail)) filter.album = e.detail;
+  if (albums.some((a) => a.id === e.detail)) filter = { album: e.detail, type: 'all', favorite: false, year: 'all' };
   build();
 });
 
-function build() {
-  viewEl.innerHTML = '';
-  const page = el('div', { class: 'timeline-page' });
+function journalIcon(path) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'ui-icon');
+  const line = document.createElementNS(ns, 'path');
+  line.setAttribute('d', path);
+  svg.append(line);
+  return svg;
+}
 
-  const totalMemories = memories.length + events.length;
-  const overview = el('section', { class: 'timeline-overview' },
-    el('div', { class: 'timeline-overview-copy' },
-      el('div', { class: 'eyebrow', text: 'YOUR LITTLE ARCHIVE' }),
-      el('h2', { class: 'timeline-overview-title', text: '把重要的日子，放在这里' }),
-      el('p', { class: 'timeline-overview-desc', text: '照片、片段和想记住的事，按时间慢慢长成你们的故事。' })
-    ),
-    el('div', { class: 'timeline-overview-stat' },
-      el('strong', { text: String(totalMemories) }),
-      el('span', { text: '条记忆' })
-    )
-  );
+const heart = 'M20.8 5.7a5.5 5.5 0 0 0-7.8 0L12 7l-1.1-1.3a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.5a5.5 5.5 0 0 0 0-7.8Z';
+const photo = 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 8h.2';
+const pen = 'M4 20l1-5L17 3q1-1 2 0l2 2q1 1 0 2L9 19Z M15 5l4 4';
 
-  // 快速输入框：回车直接记一条大事记
-  const quick = input({ type: 'text', placeholder: '今天发生了什么？一句话记下来，回车保存…' });
-  const quickSave = el('button', { class: 'primary-btn quick-note-submit', text: '记下' });
-  const saveQuickNote = singleFlight(async () => {
-    if (!quick.value.trim()) return;
-    try {
-      await post('/api/events', { date: new Date().toISOString(), title: quick.value.trim(), type: '其他' });
-      toast('记下了 💕');
-      quick.value = '';
-      events = await get('/api/events');
-      build();
-    } catch (err) { toast(err.message, 'err'); }
-  }, (pending) => {
-    quickSave.disabled = pending;
-    quickSave.textContent = pending ? '保存中…' : '记下';
+function albumTools() {
+  const actions = [['新建相册', createAlbum], ['管理相册', manageAlbums], ['回收站', openTrash]];
+  const modal = openModal({
+    title: '相册与回收站',
+    content: el('div', { class: 'journal-actions' }, actions.map(([text, action]) =>
+      el('button', { class: 'ghost-btn', text, onclick: () => { modal.close(); action(); } }))),
+    buttons: []
   });
-  quick.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveQuickNote(); });
-  quickSave.addEventListener('click', saveQuickNote);
-  page.append(overview, el('div', { class: 'quick-note-bar' },
-    el('span', { class: 'quick-note-icon', text: '✎' }), quick, quickSave));
+}
 
-  // 相册分组
-  const albumChips = el('div', { class: 'album-chips' });
-  const renderAlbumChips = () => {
-    albumChips.innerHTML = '';
-    const pick = (value, label, icon) => {
-      const b = el('button', {
-        class: 'album-chip' + (filter.album === value ? ' active' : ''),
-        text: icon + ' ' + label,
-        onclick: () => { filter.album = value; renderAlbumChips(); buildList(); }
-      });
-      return b;
-    };
-    albumChips.append(pick('all', '全部', '📁'), pick('none', '未分组', '🗂'));
-    albumChips.append(el('button', {
-      class: 'album-chip favorite-chip' + (filter.favorite ? ' active' : ''),
-      text: '★ 收藏',
-      onclick: () => { filter.favorite = !filter.favorite; renderAlbumChips(); buildList(); }
-    }));
-    for (const a of albums) {
-      const n = memories.filter((m) => m.albumId === a.id).length;
-      albumChips.append(pick(a.id, `${a.name} ${n}`, '💗'));
+function build() {
+  if (!viewEl) return;
+  const page = el('div', { class: 'timeline-page' });
+  const rail = document.getElementById('sideAlbums');
+  const groups = albumGroups(albums, memories, events.length);
+  if (!groups.has(filter.album)) filter.album = 'all';
+  const pick = (id) => {
+    filter.album = id;
+    if (id !== 'all' && filter.type === 'event') filter.type = 'all';
+    title.textContent = id === 'all' ? '时间轴' : groups.get(id).name;
+    albumSelect.value = id;
+    for (const button of rail.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.value === id));
     }
-    albumChips.append(el('button', { class: 'album-chip add', text: '＋ 新建相册', onclick: createAlbum }));
-    if (albums.length) albumChips.append(el('button', { class: 'album-chip manage', text: '管理', onclick: manageAlbums }));
-    albumChips.append(el('button', { class: 'album-chip trash-chip', text: '♻ 回收站', onclick: openTrash }));
+    refreshFilters();
   };
-  renderAlbumChips();
+  rail.replaceChildren(el('h3', { text: '我的相册' }));
+  const albumSelect = el('select', { 'aria-label': '相册', class: 'journal-albums', onchange: () => pick(albumSelect.value) });
+  for (const [id, group] of groups) {
+    albumSelect.append(el('option', { value: id, text: id === 'all' ? '全部相册' : group.name }));
+    rail.append(el('button', {
+      value: id, title: group.name, 'aria-pressed': String(id === filter.album), onclick: () => pick(id)
+    }, group.cover ? mediaPreview(group.cover, { loading: 'lazy' }) : journalIcon(photo),
+    el('span', { text: group.name }), el('small', { text: group.count })));
+  }
+  rail.hidden = false;
+  albumSelect.value = filter.album;
+  const title = el('h1', { text: filter.album === 'all' ? '时间轴' : groups.get(filter.album).name });
+  page.append(el('div', { class: 'journal-heading' }, title,
+    el('button', { class: 'journal-upload', onclick: openUpload, title: '上传照片或视频' }, journalIcon(photo), '上传'),
+    el('button', { class: 'icon-btn', title: '相册与回收站', 'aria-label': '相册与回收站', text: '•••', onclick: albumTools })));
 
-  // 筛选
-  const seg = el('div', { class: 'seg' },
-    ...[['all', '全部'], ['photo', '照片'], ['video', '视频'], ['event', '大事记']].map(([v, t]) =>
-      el('button', { 'data-type': v, class: filter.type === v ? 'active' : '', text: t, onclick: (e) => {
-        filter.type = v;
-        seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.type === v));
-        buildList();
-      } })));
+  const filters = el('div', { class: 'journal-filters' });
+  function refreshFilters() {
+    for (const button of filters.querySelectorAll('button')) {
+      const active = button.value === 'favorite' ? filter.favorite : filter.type === button.value;
+      button.setAttribute('aria-pressed', String(active));
+    }
+    buildList();
+  }
+  const types = [['all', '全部'], ['photo', '照片', photo], ['video', '视频', 'M3 6h12v12H3zM15 10l6-4v12l-6-4'], ['event', '文字', pen]];
+  for (const [type, label, icon] of types) {
+    filters.append(el('button', {
+      value: type, 'aria-pressed': String(filter.type === type),
+      onclick: () => {
+        filter.type = type;
+        if (type === 'event') {
+          filter.favorite = false;
+          pick('all');
+        } else refreshFilters();
+      }
+    }, icon && journalIcon(icon), label));
+  }
+  filters.append(el('button', {
+    value: 'favorite', 'aria-pressed': String(filter.favorite),
+    onclick: () => {
+      filter.favorite = !filter.favorite;
+      if (filter.favorite && filter.type === 'event') filter.type = 'all';
+      refreshFilters();
+    }
+  }, journalIcon(heart), '收藏'));
   const years = [...new Set([
     ...memories.map((m) => String(new Date(m.takenAt).getFullYear())),
     ...events.map((e2) => String(new Date(e2.date).getFullYear()))
@@ -110,19 +137,12 @@ function build() {
   const yearSel = el('select', { onchange: () => { filter.year = yearSel.value; buildList(); } },
     el('option', { value: 'all', text: '所有年份' }),
     ...years.map((y) => el('option', { value: y, text: y + ' 年' })));
+  if (!years.includes(filter.year)) filter.year = 'all';
   yearSel.value = filter.year;
-  page.append(el('section', { class: 'timeline-tools' },
-    el('div', { class: 'timeline-tools-head' },
-      el('div', { class: 'timeline-tools-title', text: '整理你的记忆' }),
-      el('div', { class: 'timeline-tools-desc', text: '按相册、类型或年份快速找到想看的那一刻' })
-    ),
-    albumChips,
-    el('div', { class: 'view-filter' }, seg, yearSel)
-  ));
-
-  const listEl = el('div', { id: 'timelineList' });
-  page.append(listEl, el('button', { class: 'fab', text: '＋', title: '上传照片/视频', onclick: openUpload }));
-  viewEl.append(page);
+  yearSel.setAttribute('aria-label', '年份');
+  filters.append(albumSelect, yearSel);
+  page.append(filters, el('div', { id: 'timelineList' }));
+  viewEl.replaceChildren(page);
   buildList();
 }
 
@@ -153,34 +173,32 @@ function buildList() {
     listEl.append(emptyState('🕊️',
       memories.length || events.length
         ? '这个筛选下没有内容，换个条件看看？'
-        : '还没有记忆。<b>右下角 ＋</b> 上传照片视频，或用顶部输入框<b>随手记一句</b>'));
+        : '还没有记忆。点击「上传」添加照片或视频，或用「记一笔」写下今天的故事。'));
     return;
   }
 
   // 按月分组。分组内部保持按实际时间倒序，分组之间按年月数值排序。
-  let cardIdx = 0;
+  const albumNames = new Map(albums.map(a => [a.id, a.name]));
   for (const g of groupTimelineByMonth(shown)) {
-    const nP = g.items.filter((i) => i.kind === 'media' && i.m.type === 'photo').length;
-    const nV = g.items.filter((i) => i.kind === 'media' && i.m.type === 'video').length;
-    const nE = g.items.filter((i) => i.kind === 'event').length;
-    const txt = [nP && `${nP} 张照片`, nV && `${nV} 段视频`, nE && `${nE} 条记录`].filter(Boolean).join(' · ');
-    const masonry = el('div', { class: 'masonry' });
-    for (const it of g.items) {
-      const node = it.kind === 'media' ? mediaCard(it.m) : eventCard(it.e);
-      node.style.animationDelay = `${Math.min(cardIdx++, 12) * 0.05}s`;
-      masonry.append(node);
+    const group = el('section', { class: 'journal-month' },
+      el('h2', null, g.month ? g.month + ' 月' : g.label, el('small', { text: g.year || '' })));
+    for (const item of g.items) {
+      const d = new Date(item.date);
+      const date = Number.isNaN(d.getTime()) ? el('span') : el('time', { datetime: d.toISOString() },
+        el('b', { text: String(d.getDate()).padStart(2, '0') }), '周' + '日一二三四五六'[d.getDay()]);
+      group.append(el('div', { class: 'journal-entry' }, date,
+        item.kind === 'media' ? mediaCard(item.m, albumNames) : eventCard(item.e)));
     }
-    listEl.append(el('div', { class: 'month-group' },
-      el('div', { class: 'month-head' },
-        el('div', { class: 'month-title', text: g.label }),
-        el('div', { class: 'month-count', text: txt })),
-      masonry));
+    listEl.append(group);
   }
 }
 
-function mediaCard(m) {
-  const d = new Date(m.takenAt);
-  const cap = el('figcaption', { text: `${d.getMonth() + 1}月${d.getDate()}日` + (m.note ? ` · ${m.note}` : '') + (m.location ? ` · 📍${m.location}` : '') });
+function mediaCard(m, albumNames) {
+  const album = albumNames.get(m.albumId);
+  const cap = el('figcaption', null,
+    m.note && el('p', { text: m.note }),
+    album && el('span', { class: 'journal-tag', text: album }),
+    m.location && el('span', { text: m.location }));
   const children = [mediaPreview(m, { loading: 'lazy', alt: m.note || '' })];
   if (m.type === 'video') {
     children.push(el('div', { class: 'video-badge', text: '▶ ' + fmtDuration(m.duration) }));
@@ -188,12 +206,15 @@ function mediaCard(m) {
   } else if (m.motionUrl) {
     children.push(el('div', { class: 'video-badge live-badge', text: '● LIVE' }));
   }
-  children.push(cap);
-  const card = el('figure', { class: 'card' + (m.favorite ? ' favorite' : '') }, ...children);
+  const preview = el('button', {
+    type: 'button', class: 'journal-preview', 'aria-label': m.note || '查看记忆',
+    onclick: () => openMediaLightbox(m)
+  }, ...children);
+  const card = el('figure', { class: 'card' + (m.favorite ? ' favorite' : '') }, preview, cap);
   const favoriteBtn = el('button', {
     class: 'favorite-btn' + (m.favorite ? ' active' : ''),
     type: 'button',
-    text: m.favorite ? '★' : '☆',
+    'aria-pressed': String(Boolean(m.favorite)),
     title: m.favorite ? '取消收藏' : '收藏这张记忆',
     'aria-label': m.favorite ? '取消收藏' : '收藏这张记忆',
     onclick: async (e) => {
@@ -201,17 +222,18 @@ function mediaCard(m) {
       try {
         const updated = await patch('/api/memories/' + m.id, { favorite: !m.favorite });
         Object.assign(m, updated);
-        favoriteBtn.textContent = m.favorite ? '★' : '☆';
+        favoriteBtn.setAttribute('aria-pressed', String(Boolean(m.favorite)));
         favoriteBtn.classList.toggle('active', Boolean(m.favorite));
         favoriteBtn.title = m.favorite ? '取消收藏' : '收藏这张记忆';
         favoriteBtn.setAttribute('aria-label', favoriteBtn.title);
         card.classList.toggle('favorite', Boolean(m.favorite));
+        if (filter.favorite && !m.favorite) buildList();
         toast(m.favorite ? '已收藏' : '已取消收藏');
       } catch (err) { toast(err.message, 'err'); }
     }
   });
-  card.append(favoriteBtn);
-  card.addEventListener('click', () => openMediaLightbox(m));
+  favoriteBtn.append(journalIcon(heart));
+  cap.append(favoriteBtn);
   return card;
 }
 
@@ -241,7 +263,7 @@ function editMemory(m) {
           });
           const i = memories.findIndex((x) => x.id === m.id);
           if (i !== -1) memories[i] = { ...memories[i], ...updated };
-          md.close(); buildList(); toast('已保存');
+          md.close(); build(); toast('已保存');
           const lb = document.getElementById('lightbox');
           if (!lb.hidden && lb._render) lb._render();
         } catch (e) { toast(e.message, 'err'); }
@@ -256,11 +278,11 @@ async function deleteMemory(m) {
     await del('/api/memories/' + m.id);
     memories = memories.filter((x) => x.id !== m.id);
     closeLightboxSafe();
-    buildList();
+    build();
     showUndo('已移入回收站', async () => {
       await post('/api/memories/' + m.id + '/restore');
       memories = await get('/api/memories');
-      buildList();
+      build();
       toast('已恢复');
     });
   } catch (e) { toast(e.message, 'err'); }
@@ -279,7 +301,7 @@ async function openTrash() {
           el('span', { text: '删除于 ' + fmtDate(m.deletedAt) })),
         el('div', { class: 'trash-actions' },
           el('button', { class: 'ghost-btn', text: '恢复', onclick: async () => {
-            try { await post('/api/memories/' + m.id + '/restore'); md.close(); memories = await get('/api/memories'); buildList(); toast('已恢复'); }
+            try { await post('/api/memories/' + m.id + '/restore'); md.close(); memories = await get('/api/memories'); build(); toast('已恢复'); }
             catch (e) { toast(e.message, 'err'); }
           } }),
           el('button', { class: 'ghost-btn danger', text: '彻底删除', onclick: async () => {
@@ -353,7 +375,7 @@ function manageAlbums() {
             await patch('/api/memories/' + m.id, { albumId: null });
           }
           albums = await get('/api/albums');
-          renderList(); renderAlbumChipsSafe(); buildList();
+          renderList(); renderAlbumChipsSafe();
         } }));
       list.append(row);
     }
@@ -365,17 +387,15 @@ function manageAlbums() {
 }
 
 function renderAlbumChipsSafe() {
-  // 相册条在 build() 内以快照生成，统一重建整个视图最稳妥
+  // 同步桌面相册列表和手机下拉菜单。
   build();
 }
 
 /* 大事记卡片：点击看全文和关联照片 */
 function eventCard(e) {
-  const d = new Date(e.date);
-  const card = el('div', { class: 'event-card ev-' + (e.type || '其他') },
+  const card = el('div', { role: 'button', tabindex: '0', class: 'event-card ev-' + (e.type || '其他') },
     el('div', { class: 'ev-top' },
       el('span', { class: 'ev-badge', text: e.type || '其他' }),
-      el('span', { class: 'ev-day', text: `${d.getMonth() + 1}月${d.getDate()}日` }),
       e.type === '承诺' ? el('span', { class: e.done ? 'ev-done-flag' : 'ev-pending-flag', text: e.done ? '✓ 已兑现' : '未兑现' }) : null
     ),
     el('div', { class: 'ev-title' }, e.title,
@@ -384,6 +404,12 @@ function eventCard(e) {
     e.location ? el('div', { class: 'ev-loc', text: '📍 ' + e.location }) : null
   );
   card.addEventListener('click', () => showEvent(e));
+  card.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      showEvent(e);
+    }
+  });
   return card;
 }
 
@@ -400,9 +426,9 @@ function showEvent(e) {
     content: el('div', null,
       el('div', { class: 'ev-top', style: 'margin-bottom:10px' },
         el('span', { class: 'ev-badge', text: e.type || '其他' }),
-        el('span', { class: 'ev-day', text: fmtDate(e.date) }),
         e.createdBy === 'ai' ? el('span', { class: 'record-origin', text: 'AI 记录' }) : null,
-        e.location ? el('span', { class: 'ev-day', text: '📍 ' + e.location }) : null),
+        el('span', { class: 'ev-day', text: fmtDate(e.date) }),
+        e.location ? el('span', { class: 'ev-day', text: e.location }) : null),
       e.description ? el('p', { style: 'font-size:14px;line-height:1.9;white-space:pre-wrap', text: e.description }) : null,
       mediaStrip
     ),
@@ -550,7 +576,7 @@ function openUpload() {
         }
         for (const item of data.items) memories.push(item);
         memories.sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
-        build(); renderFAB();
+        build();
         progressText.textContent = '完成 ✓';
         toast(`上传了 ${data.items.length} 段记忆 💕`);
         pending = [];
@@ -568,7 +594,6 @@ function openUpload() {
     xhr.send(fd);
   }
 
-  function renderFAB() { /* FAB 在 build() 里已重建 */ }
 }
 
 // 全局搜索跳转：聚焦某张照片（数据可能还在加载，稍作等待重试）
