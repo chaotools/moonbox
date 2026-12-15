@@ -44,3 +44,16 @@ export function groupTimelineByMonth(items) {
     return (b.year - a.year) || (b.month - a.month);
   });
 }
+
+// 桌面侧栏和移动端选择器共用同一份相册信息。文字记录只计入全部记忆。
+export function albumGroups(albums, memories, eventCount) {
+  const groups = new Map([['all', { name: '全部记忆', count: memories.length + eventCount }]]);
+  for (const a of albums) groups.set(a.id, { name: a.name, count: 0 });
+  groups.set('none', { name: '未分组', count: 0 });
+  for (const m of memories) {
+    const group = groups.get(m.albumId) || groups.get('none');
+    group.count++;
+    if (!group.cover && group !== groups.get('none')) group.cover = m;
+  }
+  return groups;
+}

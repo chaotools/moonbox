@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#e87b8e">
+  <meta name="theme-color" content="#ac4056">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>文梦集</title>
@@ -40,19 +40,49 @@
   <!-- 顶部工具条 -->
   <header class="toolbar">
     <div class="toolbar-brand">
-      <div class="toolbar-logo">💕</div>
+      <svg class="journal-logo" aria-hidden="true" viewBox="0 0 36 36"><path fill="currentColor" stroke="none" d="M20 2A16 16 0 1 0 34 23A15 15 0 0 1 20 2"/><path fill="currentColor" d="M28 7l1.6 5L34 14l-4.4 1.6L28 21l-1.7-5.4L22 14l4.3-2Z"/></svg>
       <div class="toolbar-copy">
         <div class="toolbar-title" id="toolbarTitle">文梦集</div>
-        <div class="toolbar-subtitle">私密记忆空间</div>
       </div>
     </div>
-    <div class="global-search">
+    <nav class="nav" id="nav" aria-label="主要导航">
+      <a href="#/timeline" data-route="timeline">时间轴</a>
+      <a href="#/today" data-route="today">今天</a>
+      <a href="#/calendar" data-route="calendar">日历</a>
+      <a href="#/wishes" data-route="wishes">愿望</a>
+      <div class="nav-group">
+        <button type="button" class="nav-group-btn" aria-expanded="false">更多 <span class="nav-caret" aria-hidden="true"></span></button>
+        <div class="nav-menu" hidden>
+          <div data-nav-group="relationship"><strong>关系</strong>
+            <a href="#/profile" data-route="profile">TA档案</a>
+            <a href="#/preferences" data-route="preferences">偏好</a>
+            <a href="#/people" data-route="people">人名</a>
+          </div>
+          <div data-nav-group="record"><strong>记录</strong>
+            <a href="/wall.html" target="_blank" rel="noopener">照片墙 ↗</a>
+          </div>
+          <div data-nav-group="plan"><strong>计划</strong>
+            <a href="#/events" data-route="events">大事记</a>
+          </div>
+          <div data-nav-group="insight"><strong>洞察</strong>
+            <a href="#/map" data-route="map">地图</a>
+            <a href="#/stats" data-route="stats">统计</a>
+            <a href="#/ask" data-route="ask" id="navAsk" hidden>AI问答</a>
+          </div>
+        </div>
+      </div>
+    </nav>
+    <button class="icon-btn" id="searchToggle" aria-label="搜索" aria-controls="searchPanel" aria-expanded="false">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    </button>
+    <div class="global-search" id="searchPanel" hidden>
       <input id="globalSearch" type="search" placeholder="搜索一切：过敏、杨枝甘露、李阿姨…" autocomplete="off" aria-label="全局搜索" aria-controls="searchDropdown" aria-expanded="false">
       <div class="search-dropdown" id="searchDropdown" hidden></div>
     </div>
     <div class="toolbar-actions">
       <button class="icon-btn" id="quickNoteBtn" title="随手记" aria-label="随手记">
         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.5-4.5L16.8 4.2a2 2 0 0 1 2.8 2.8L8.3 18.3 4 20Z"/><path d="m14.8 6.2 3 3"/></svg>
+        <span>记一笔</span>
       </button>
       <button class="icon-btn" id="musicBtn" title="背景音乐" aria-label="背景音乐" hidden>
         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg>
@@ -69,60 +99,19 @@
     </div>
   </header>
 
-  <!-- 模块导航 -->
-  <nav class="nav" id="nav" aria-label="主要导航">
-    <span class="nav-heading">浏览</span>
-    <div class="nav-group" data-nav-group="record">
-      <button type="button" class="nav-group-btn" aria-expanded="false" aria-haspopup="true">记录 <span class="nav-caret" aria-hidden="true"></span></button>
-      <div class="nav-menu" hidden>
-        <a href="#/today" data-route="today">今天</a>
-        <a href="#/timeline" data-route="timeline">时间轴</a>
-        <a href="#/calendar" data-route="calendar">日历</a>
-        <a href="/wall.html" target="_blank" rel="noopener">照片墙 ↗</a>
-      </div>
-    </div>
-    <div class="nav-group" data-nav-group="relationship">
-      <button type="button" class="nav-group-btn" aria-expanded="false" aria-haspopup="true">关系 <span class="nav-caret" aria-hidden="true"></span></button>
-      <div class="nav-menu" hidden>
-        <a href="#/profile" data-route="profile">TA档案</a>
-        <a href="#/preferences" data-route="preferences">偏好</a>
-        <a href="#/people" data-route="people">人名</a>
-      </div>
-    </div>
-    <div class="nav-group" data-nav-group="plan">
-      <button type="button" class="nav-group-btn" aria-expanded="false" aria-haspopup="true">计划 <span class="nav-caret" aria-hidden="true"></span></button>
-      <div class="nav-menu" hidden>
-        <a href="#/events" data-route="events">大事记</a>
-        <a href="#/wishes" data-route="wishes">愿望&礼物</a>
-      </div>
-    </div>
-    <div class="nav-group" data-nav-group="insight">
-      <button type="button" class="nav-group-btn" aria-expanded="false" aria-haspopup="true">洞察 <span class="nav-caret" aria-hidden="true"></span></button>
-      <div class="nav-menu" hidden>
-        <a href="#/map" data-route="map">地图</a>
-        <a href="#/stats" data-route="stats">统计</a>
-        <a href="#/ask" data-route="ask" id="navAsk" hidden>AI问答</a>
-      </div>
-    </div>
-  </nav>
-
   <div class="workspace">
-    <aside class="side-rail" aria-label="关系概览">
+    <button type="button" id="mobileDays" aria-expanded="false" aria-controls="relationshipRail">关系概览</button>
+    <aside class="side-rail" id="relationshipRail" aria-label="关系概览">
       <section class="side-profile">
-        <div class="side-profile-main">
-          <div class="side-avatar">💑</div>
-          <div class="side-profile-copy">
-            <div class="side-kicker">PRIVATE MEMORY ARCHIVE</div>
-            <h2 id="sideTitle">文梦集</h2>
-            <p id="sideNames">把重要的日子，放在这里</p>
-          </div>
+        <h2 id="sideTitle">文梦集</h2>
+        <div class="journal-days" id="relationshipDays" hidden>
+          在一起 <strong id="sideDays"></strong> 天
+          <small id="sinceDate"></small>
         </div>
-        <div class="side-days">
-          <div><strong id="sideDays">--</strong><span>在 一 起</span></div>
-          <em id="sideTime"></em>
-        </div>
+        <button type="button" id="setDate" hidden>设置在一起的日子</button>
+        <svg class="scene" aria-hidden="true" viewBox="0 0 300 130"><circle cx="207" cy="56" r="33" fill="#ed997b" opacity=".66"/><path fill="#e9b8af" d="M0 70Q42 32 74 52T130 68Q193 42 233 70L300 35V130H0Z"/><path fill="#cd8c89" d="M0 52Q67 59 98 84Q187 97 244 65L300 54V130H0Z"/><path fill="#f4d1b9" d="M0 91H300V130H0Z"/><path fill="#ae7175" d="M0 78Q72 81 115 98L0 105ZM300 69Q246 76 216 102L300 101Z"/><path stroke="#fff4da" d="M190 95h34m-29 5h19m-24 6h38m-35 6h21m-31 6h44"/><path stroke="#8d5452" d="M70 25q6 1 8 5q3-6 9-7m8-8q5 1 7 4q2-5 7-5M52 37q4 1 6 4q2-5 6-5"/></svg>
       </section>
-      <button type="button" class="side-quick" id="sideQuickNote"><span>今天发生了什么？</span><b>记一笔</b></button>
+      <section id="sideAlbums" hidden></section>
       <a class="side-wall-link" href="/wall.html" target="_blank" rel="noopener"><span>我们的照片墙</span><b>打开 ↗</b></a>
       <section class="side-upcoming">
         <h3>接下来的日子</h3>

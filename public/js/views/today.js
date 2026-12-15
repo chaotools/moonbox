@@ -42,12 +42,10 @@ function build() {
       el('div', { class: 'page-title', text: '今天' }),
       el('div', { class: 'page-desc', text: `${fmtDate(now.toISOString())} · ${lunarDateText(now)}` })),
     el('div', { class: 'today-actions' },
-      el('button', { class: 'primary-btn', text: '＋ 记一笔', onclick: () => document.getElementById('quickNoteBtn')?.click() }),
       el('button', { class: 'ghost-btn', text: '查看时间轴', onclick: () => { location.hash = '#/timeline'; } }))));
 
   page.append(el('section', { class: 'today-hero' },
     el('div', null,
-      el('div', { class: 'eyebrow', text: 'YOUR LITTLE ARCHIVE' }),
       el('h2', { text: config.title || '把普通的一天，也认真收好' }),
       el('p', { text: config.names || '今天也值得被记住。' })),
     el('div', { class: 'today-hero-count' },
